@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="theme-color" content="#0f172a">
-<title>Spaccio Turno A - v42 POS Rapido & Notifiche</title>
+<title>Spaccio Turno A - v43 POS & Ricerca Cliente</title>
 <style>
 :root {
   --bg: #f1f5f9;
@@ -884,7 +884,7 @@ button:disabled {
       </div>
       <div>
         <h2 style="margin:0">Accesso Cassa</h2>
-        <span class="muted">Spaccio Turno A · v42 POS</span>
+        <span class="muted">Spaccio Turno A · v43 POS</span>
       </div>
     </div>
     <label>Username</label>
@@ -1928,7 +1928,7 @@ async function manualSaveData() {
 
 function collectAllData() {
   return {
-    version: 42, employees, employeeGroups, products, credentials, employeeRoles, orders, nextId, balances,
+    version: 43, employees, employeeGroups, products, credentials, employeeRoles, orders, nextId, balances,
     fondocassa, cassaforte, mealMovements, balanceMovements, expenseMovements, notifications, stock,
     dailyOrderState: localStorage.getItem(DAILY_ORDER_KEY),
     cleanStart: "1",
@@ -2924,6 +2924,7 @@ function itemsText(o) { return o.items.map(x => `${x.name} × ${x.qty}`).join(",
 let auditFilterType = "all";
 let auditFilterPeriod = "today";
 let auditSearchQuery = "";
+let auditSearchScope = "client"; // "client" | "operator" | "all"
 
 function buildAuditEntries() {
   const entries = [];
@@ -2948,7 +2949,8 @@ function buildAuditEntries() {
       sign: isCash ? "+" : "-",
       amountClass: isCash ? "balance-positive" : "balance-negative",
       operator: orderAccount(o),
-      searchBlob: `${o.number} ${o.customer} ${itemsText(o)} ${orderAccount(o)}`.toLowerCase()
+      searchClientBlob: `${o.number} ${o.customer} ${itemsText(o)}`.toLowerCase(),
+      searchOperatorBlob: `${orderAccount(o)}`.toLowerCase()
     });
   });
 
@@ -2970,7 +2972,8 @@ function buildAuditEntries() {
       sign: isDeposit ? "+" : "-",
       amountClass: isDeposit ? "balance-positive" : "balance-negative",
       operator: op,
-      searchBlob: `${b.employee} ${b.note || ""} ${op}`.toLowerCase()
+      searchClientBlob: `${b.employee} ${b.note || ""}`.toLowerCase(),
+      searchOperatorBlob: `${op}`.toLowerCase()
     });
   });
 
@@ -2991,7 +2994,8 @@ function buildAuditEntries() {
       sign: "-",
       amountClass: "balance-negative",
       operator: op,
-      searchBlob: `${m.employee} pranzo cena turno ${op}`.toLowerCase()
+      searchClientBlob: `${m.employee} pranzo cena turno`.toLowerCase(),
+      searchOperatorBlob: `${op}`.toLowerCase()
     });
   });
 
@@ -3013,7 +3017,8 @@ function buildAuditEntries() {
       sign: "-",
       amountClass: "balance-negative",
       operator: op,
-      searchBlob: `spesa fornitore acquisto ${ex.description || ""} ${srcLabel} ${op}`.toLowerCase()
+      searchClientBlob: `spesa fornitore acquisto ${ex.description || ""} ${srcLabel}`.toLowerCase(),
+      searchOperatorBlob: `${op}`.toLowerCase()
     });
   });
 
@@ -3027,6 +3032,11 @@ function setAuditFilter(type) {
 
 function setAuditPeriod(period) {
   auditFilterPeriod = period;
+  historyView(auditFilterType, auditFilterPeriod, 40);
+}
+
+function setAuditSearchScope(scope) {
+  auditSearchScope = scope;
   historyView(auditFilterType, auditFilterPeriod, 40);
 }
 
@@ -3056,7 +3066,12 @@ function historyView(type = auditFilterType, period = auditFilterPeriod, limit =
         <button type="button" class="cat-btn ${auditFilterType === 'expenses' ? 'active' : ''}" style="min-height:44px;font-size:0.82rem;padding:4px;${auditFilterType === 'expenses' ? 'background:var(--warn);color:#fff;border-color:var(--warn)' : ''}" onclick="setAuditFilter('expenses')">🧾 Spese</button>
       </div>
 
-      <input type="search" id="auditSearchBox" placeholder="🔍 Filtra per dipendente, fornitore, operatore o prodotto..." value="${esc(auditSearchQuery)}" style="margin-bottom:0;min-height:46px" oninput="onAuditSearchInput(this.value)">
+      <input type="search" id="auditSearchBox" placeholder="🔍 Cerca cliente / nome (es. muratore, niero), prodotto o fornitore..." value="${esc(auditSearchQuery)}" style="margin-bottom:8px;min-height:46px" oninput="onAuditSearchInput(this.value)">
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+        <button type="button" class="cat-btn" style="min-height:38px;font-size:0.8rem;padding:4px;${auditSearchScope === 'client' ? 'background:var(--dark);color:#fff;border-color:var(--dark)' : ''}" onclick="setAuditSearchScope('client')">👤 Solo Cliente</button>
+        <button type="button" class="cat-btn" style="min-height:38px;font-size:0.8rem;padding:4px;${auditSearchScope === 'operator' ? 'background:var(--primary);color:#fff;border-color:var(--primary)' : ''}" onclick="setAuditSearchScope('operator')">🧾 Solo Operatore</button>
+        <button type="button" class="cat-btn" style="min-height:38px;font-size:0.8rem;padding:4px;${auditSearchScope === 'all' ? 'background:var(--ok);color:#fff;border-color:var(--ok)' : ''}" onclick="setAuditSearchScope('all')">🔎 Tutto</button>
+      </div>
     </div>
 
     <div id="auditSummaryBox"></div>
@@ -3115,7 +3130,11 @@ function renderAuditList(limit = 40) {
 
   const filtered = periodEntries.filter(e => {
     if (auditFilterType !== "all" && e.category !== auditFilterType) return false;
-    if (q && !e.searchBlob.includes(q)) return false;
+    if (q) {
+      if (auditSearchScope === "client" && !e.searchClientBlob.includes(q)) return false;
+      else if (auditSearchScope === "operator" && !e.searchOperatorBlob.includes(q)) return false;
+      else if (auditSearchScope === "all" && !(e.searchClientBlob.includes(q) || e.searchOperatorBlob.includes(q))) return false;
+    }
     return true;
   });
 
